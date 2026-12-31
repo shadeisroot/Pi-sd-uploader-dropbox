@@ -27,7 +27,7 @@ SSH=(ssh -i "$T/key" -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/
 pi() { "${SSH[@]}" "$@"; }
 
 diagnose() {
-  echo "--- serial console (end)"; tail -n 300 "$T/serial.log" || true
+  echo "--- serial console (end)"; tail -n 150 "$T/serial.log" || true
   echo "--- on the Pi"
   timeout 90 "${SSH[@]}" 'sd-uploader status; systemctl --failed --no-pager; ls /dev/sd*
     journalctl -b --no-pager -o short-monotonic -u "sd-uploader*" | tail -n 80
@@ -142,6 +142,9 @@ mkdir -p "$T/os/etc/cloud"
 touch "$T/os/etc/cloud/cloud-init.disabled"
 ln -sf /usr/lib/systemd/system/ssh.service "$T/os/etc/systemd/system/multi-user.target.wants/ssh.service"
 for u in userconfig regenerate_ssh_host_keys sshswitch; do ln -sf /dev/null "$T/os/etc/systemd/system/$u.service"; done
+# QEMU restarts the Pi as soon as systemd touches the hardware watchdog.
+mkdir -p "$T/os/etc/systemd/system.conf.d"
+printf '[Manager]\nRuntimeWatchdogSec=off\nRebootWatchdogSec=off\n' > "$T/os/etc/systemd/system.conf.d/zz-qemu.conf"
 mkdir "$T/os/root/repo"
 cp -a "$ROOT/." "$T/os/root/repo/"
 # Download the packages here: the emulated Pi's network is slow. install.sh installs them.
@@ -163,7 +166,7 @@ step "Starting the Pi"
 qemu-system-aarch64 -machine raspi3b -display none -serial "file:$T/serial.log" \
   -monitor "unix:$T/monitor,server,nowait" \
   -kernel "$T/kernel8.img" -dtb "$T/pi3.dtb" \
-  -append "earlycon=pl011,mmio32,0x3f201000 console=ttyAMA0,115200 console=ttyAMA1,115200 root=/dev/mmcblk0p2 rootfstype=ext4 rootwait rw net.ifnames=0" \
+  -append "earlycon=pl011,mmio32,0x3f201000 console=ttyAMA1,115200 root=/dev/mmcblk0p2 rootfstype=ext4 rootwait rw net.ifnames=0" \
   -drive "if=sd,format=raw,cache=unsafe,file=$IMG" \
   -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22 -device usb-net,netdev=net0 &
 QEMU=$!
