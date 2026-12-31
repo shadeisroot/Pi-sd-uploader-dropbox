@@ -250,7 +250,9 @@ sudo apt install -y libimage-exiftool-perl rclone dosfstools exfatprogs
 sudo tests/e2e.sh
 ```
 
-CI runs it, plus ShellCheck, on every push. Issues and pull requests are welcome.
+CI runs it, plus ShellCheck, on every push. For a pull request that passes, CI also makes a **preview build**: a `.tar.gz` you can install on a Pi to try the change before merging. The download and the steps are in the summary of the pull request's CI run.
+
+Issues and pull requests are welcome.
 
 ## Limitations
 
