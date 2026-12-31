@@ -160,6 +160,7 @@ dns=10.0.2.3
 method=disabled
 END
 ln -sf /dev/null "$T/os/etc/systemd/system/rpi-usb-gadget-ics.service"
+echo "In the image: machine-id '$(cat "$T/os/etc/machine-id")', waiting for the network: $(ls "$T/os/etc/systemd/system/network-online.target.wants" 2>&1)"
 # No background maintenance on this slow machine.
 for u in fstrim apt-daily apt-daily-upgrade man-db dpkg-db-backup logrotate; do ln -sf /dev/null "$T/os/etc/systemd/system/$u.timer"; done
 # QEMU restarts the Pi as soon as systemd touches the hardware watchdog.
@@ -198,11 +199,12 @@ qemu-system-aarch64 -machine raspi3b -display none -serial "file:$T/serial.log" 
 QEMU=$!
 wait_boot none
 # shellcheck disable=SC2016
-pi 'tr -d "\0" < /proc/device-tree/model; echo; . /etc/os-release; echo "$PRETTY_NAME, kernel $(uname -r)"; free -h | sed -n 2p'
+pi 'tr -d "\0" < /proc/device-tree/model; echo; . /etc/os-release; echo "$PRETTY_NAME, kernel $(uname -r)"; free -h | sed -n 2p
+  echo "networkd-wait-online: $(systemctl is-enabled systemd-networkd-wait-online)"'
 check "it's a Raspberry Pi 3 Model B" pi grep -q "'Raspberry Pi 3 Model B'" /proc/device-tree/model
 
 step "Installing"
-pi 'date -s "2026-12-01 12:00" >/dev/null; /root/repo/install.sh'
+pi "date -s @$(date +%s) >/dev/null; /root/repo/install.sh"
 check "status light service: running" pi systemctl is-active -q sd-uploader-status
 check "light: off" light_is "red=off green=off blue=off"
 check "a fresh install doesn't delete" pi grep -qx DELETE=dry-run /etc/sd-uploader/sd-uploader.conf
@@ -212,7 +214,11 @@ check "sd-uploader status: connected" pi "sd-uploader status | grep -q 'Dropbox 
 step "FAT32 card, DELETE=dry-run"
 before=$(with_card a list_card)
 insert a
-check "starts by itself" wait_state uploading 60
+t=$SECONDS
+# The first card after a boot waits for network-online.target, and on this image
+# systemd-networkd-wait-online holds that up for 2 minutes (NetworkManager runs the network).
+check "starts by itself" wait_state uploading 180
+echo "    after $((SECONDS - t)) s"
 check "light: blue, blinking" light_is "red=off green=off blue=blink"
 check "finishes" wait_state "done" 300
 check "light: green" light_is "red=off green=on blue=off"
