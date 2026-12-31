@@ -135,6 +135,8 @@ cp "$T/os/boot/firmware/kernel8.img" "$T/"
 cp "$T/os/boot/firmware/bcm2710-rpi-3-b.dtb" "$T/pi3.dtb"
 fdtput -t s "$T/pi3.dtb" /soc/usb@7e980000 compatible brcm,bcm2835-usb
 fdtput -t s "$T/pi3.dtb" /soc/usb@7e980000 dr_mode host
+# The Pi's firmware fills in the board revision, and gpiozero needs it: 3 Model B v1.2.
+fdtput -p -t x "$T/pi3.dtb" /system linux,revision a02082
 # What Raspberry Pi Imager would set up: SSH, and no first-boot questions.
 install -d -m 700 "$T/os/root/.ssh"
 install -m 600 "$T/key.pub" "$T/os/root/.ssh/authorized_keys"
@@ -163,12 +165,6 @@ for u in fstrim apt-daily apt-daily-upgrade man-db dpkg-db-backup logrotate; do 
 # QEMU restarts the Pi as soon as systemd touches the hardware watchdog.
 mkdir -p "$T/os/etc/systemd/system.conf.d"
 printf '[Manager]\nRuntimeWatchdogSec=off\nRebootWatchdogSec=off\n' > "$T/os/etc/systemd/system.conf.d/zz-qemu.conf"
-# DEBUG
-cat > "$T/os/etc/systemd/system/dbg.service" <<'END'
-[Service]
-ExecStart=/bin/bash -c 'while sleep 45; do echo "=== $(cut -d" " -f1 /proc/uptime) load $(cat /proc/loadavg)"; free -m | tail -2; ip -br a; nmcli -t d; nmcli -t c; systemctl list-jobs --no-pager | head -12; systemctl --failed --no-pager --plain | head; ps -eo pcpu,comm --sort=-pcpu | head -6; done > /dev/ttyAMA1 2>&1'
-END
-ln -s /etc/systemd/system/dbg.service "$T/os/etc/systemd/system/sysinit.target.wants/dbg.service"
 mkdir "$T/os/root/repo"
 cp -a "$ROOT/." "$T/os/root/repo/"
 # Download the packages here: the emulated Pi's network is slow. install.sh installs them.
