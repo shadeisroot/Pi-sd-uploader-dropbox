@@ -4,7 +4,8 @@
 # out, reboot, uninstall. The card is a USB drive that is plugged in and pulled
 # out while the Pi runs, so the real udev rule and systemd services do the work.
 # The LEDs are read back from the Pi's GPIO pins. "Dropbox" is a folder on the
-# Pi. Needs root, an arm64 machine and qemu-system-arm. Takes about 15 minutes.
+# Pi. Needs root, an arm64 machine, qemu-system-arm and the
+# tools that .github/workflows/raspberry-pi.yml installs. Takes about 15 minutes.
 #
 #   sudo tests/pi/vm.sh IMG       IMG from tests/pi/image.sh; it is changed
 #
@@ -26,7 +27,7 @@ SSH=(ssh -i "$T/key" -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/
 pi() { "${SSH[@]}" "$@"; }
 
 diagnose() {
-  echo "--- serial console (end)"; tail -n 80 "$T/serial.log" || true
+  echo "--- serial console (end)"; tail -n 300 "$T/serial.log" || true
   echo "--- on the Pi"
   timeout 90 "${SSH[@]}" 'sd-uploader status; systemctl --failed --no-pager; ls /dev/sd*
     journalctl -b --no-pager -o short-monotonic -u "sd-uploader*" | tail -n 80
@@ -100,7 +101,7 @@ wait_state() {  # wait_state STATE SECONDS
   return 1
 }
 wait_boot() {   # wait until SSH answers with another boot than $1
-  local end=$((SECONDS + 900)) id
+  local end=$((SECONDS + 420)) id
   while [ "$SECONDS" -lt "$end" ]; do
     kill -0 "$QEMU" || { echo "QEMU stopped" >&2; return 1; }
     id=$(pi cat /proc/sys/kernel/random/boot_id 2>/dev/null) && [ "$id" != "$1" ] && return 0
@@ -127,7 +128,11 @@ mkdir "$T/os"
 LOOP=$(losetup -fP --show "$IMG")
 mount "${LOOP}p2" "$T/os"
 mount "${LOOP}p1" "$T/os/boot/firmware"
-cp "$T/os/boot/firmware/kernel8.img" "$T/os/boot/firmware/bcm2710-rpi-3-b.dtb" "$T/"
+cp "$T/os/boot/firmware/kernel8.img" "$T/"
+# The Pi's own USB driver (dwc_otg) crashes in QEMU, so use the other one that
+# comes with Raspberry Pi OS (dwc2). Same as dtoverlay=dwc2,dr_mode=host.
+fdtoverlay -i "$T/os/boot/firmware/bcm2710-rpi-3-b.dtb" -o "$T/pi3.dtb" "$T/os/boot/firmware/overlays/dwc2.dtbo"
+fdtput -t s "$T/pi3.dtb" /soc/usb@7e980000 dr_mode host
 # What Raspberry Pi Imager would set up: SSH, and no first-boot questions.
 install -d -m 700 "$T/os/root/.ssh"
 install -m 600 "$T/key.pub" "$T/os/root/.ssh/authorized_keys"
@@ -156,8 +161,8 @@ make_card b exfat
 step "Starting the Pi"
 qemu-system-aarch64 -machine raspi3b -display none -serial "file:$T/serial.log" \
   -monitor "unix:$T/monitor,server,nowait" \
-  -kernel "$T/kernel8.img" -dtb "$T/bcm2710-rpi-3-b.dtb" \
-  -append "earlycon=pl011,mmio32,0x3f201000 console=ttyAMA0,115200 console=ttyAMA1,115200 root=/dev/mmcblk0p2 rootfstype=ext4 rootwait rw dwc_otg.lpm_enable=0 dwc_otg.fiq_fsm_enable=0 net.ifnames=0" \
+  -kernel "$T/kernel8.img" -dtb "$T/pi3.dtb" \
+  -append "earlycon=pl011,mmio32,0x3f201000 console=ttyAMA0,115200 console=ttyAMA1,115200 root=/dev/mmcblk0p2 rootfstype=ext4 rootwait rw net.ifnames=0" \
   -drive "if=sd,format=raw,cache=unsafe,file=$IMG" \
   -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22 -device usb-net,netdev=net0 &
 QEMU=$!

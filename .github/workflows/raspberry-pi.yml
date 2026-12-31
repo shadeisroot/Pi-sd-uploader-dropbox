@@ -67,7 +67,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq qemu-system-arm socat libimage-exiftool-perl exfatprogs
+          sudo apt-get install -y -qq qemu-system-arm device-tree-compiler socat libimage-exiftool-perl exfatprogs
       - name: Unpack Raspberry Pi OS
         run: sudo tests/pi/image.sh unpack ~/pi-os "$RUNNER_TEMP/pi.img"
       - name: Install, insert cards, check the light, restart, uninstall
