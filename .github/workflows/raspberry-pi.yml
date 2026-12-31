@@ -1,0 +1,74 @@
+name: Raspberry Pi
+
+# Tests on the current Raspberry Pi OS Lite (64-bit), the system the uploader
+# is made for. Also weekly, to notice when a new release of it breaks something.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: Raspberry Pi OS image
+    runs-on: ubuntu-24.04-arm
+    outputs:
+      release: ${{ steps.release.outputs.name }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Find the current release
+        id: release
+        run: |
+          url=$(tests/pi/image.sh url)
+          echo "name=$(basename "$url" .img.xz)" | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/cache@v5
+        id: cache
+        with:
+          path: ~/pi-os
+          key: ${{ steps.release.outputs.name }}
+      - name: Download and check it
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: tests/pi/image.sh fetch ~/pi-os
+
+  e2e:
+    name: End-to-end on Raspberry Pi OS
+    needs: image
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache/restore@v5
+        with:
+          path: ~/pi-os
+          key: ${{ needs.image.outputs.release }}
+          fail-on-cache-miss: true
+      - name: Unpack Raspberry Pi OS
+        run: sudo tests/pi/image.sh unpack ~/pi-os "$RUNNER_TEMP/pi.img"
+      - name: Upload, verify and delete a fake camera card
+        run: sudo tests/pi/e2e.sh "$RUNNER_TEMP/pi.img"
+
+  pi3:
+    name: Emulated Raspberry Pi 3
+    needs: image
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache/restore@v5
+        with:
+          path: ~/pi-os
+          key: ${{ needs.image.outputs.release }}
+          fail-on-cache-miss: true
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-arm socat libimage-exiftool-perl exfatprogs
+      - name: Unpack Raspberry Pi OS
+        run: sudo tests/pi/image.sh unpack ~/pi-os "$RUNNER_TEMP/pi.img"
+      - name: Install, insert cards, check the light, restart, uninstall
+        run: sudo tests/pi/vm.sh "$RUNNER_TEMP/pi.img"

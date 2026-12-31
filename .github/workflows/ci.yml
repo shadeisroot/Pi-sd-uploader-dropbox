@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: ShellCheck
-        run: shellcheck -x install.sh uninstall.sh src/sd-uploader src/*.sh tests/e2e.sh
+        run: shellcheck -x install.sh uninstall.sh src/sd-uploader src/*.sh tests/e2e.sh tests/pi/*.sh
       - name: Python syntax
         run: python3 -m py_compile src/statusd.py
 
@@ -26,66 +26,3 @@ jobs:
           sudo apt-get install -y -qq libimage-exiftool-perl rclone dosfstools exfatprogs
       - name: Upload, verify and delete a fake camera card
         run: sudo tests/e2e.sh
-
-  # An installable copy of each pull request, to try on the Pi before merging.
-  # Only made when the checks above pass. How to install it: the run's summary.
-  preview:
-    name: Preview build
-    if: github.event_name == 'pull_request'
-    needs: [lint, e2e]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v5
-      - name: Pack the preview
-        id: pack
-        env:
-          PR: ${{ github.event.pull_request.number }}
-          SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          version="$(cat VERSION)-pr$PR.${SHA:0:7}"
-          name="sd-uploader-$version"
-          mkdir dist
-          git archive --prefix="$name/" HEAD | tar -x -C dist
-          echo "$version" > "dist/$name/VERSION"   # shown by `sd-uploader status`
-          tar -czf "dist/$name.tar.gz" --owner=0 --group=0 -C dist "$name"
-          echo "name=$name" >> "$GITHUB_OUTPUT"
-      - name: Upload the preview
-        id: upload
-        uses: actions/upload-artifact@v7
-        with:
-          path: dist/${{ steps.pack.outputs.name }}.tar.gz
-          archive: false   # the .tar.gz as is, not inside a zip
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 14
-      - name: Write the install steps
-        env:
-          NAME: ${{ steps.pack.outputs.name }}
-          URL: ${{ steps.upload.outputs.artifact-url }}
-        run: |
-          cat >> "$GITHUB_STEP_SUMMARY" <<END
-          ## Preview: $NAME
-
-          **[Download $NAME.tar.gz]($URL)** (needs a GitHub login, kept for 14 days)
-
-          This code isn't merged yet, so turn deleting off before you try it.
-
-          1. On your computer, in the download folder:
-             \`\`\`bash
-             scp $NAME.tar.gz <username>@sdpi.local:
-             \`\`\`
-          2. On the Pi, with no card in the reader:
-             \`\`\`bash
-             sudo sed -i 's/^DELETE=.*/DELETE=dry-run/' /etc/sd-uploader/sd-uploader.conf
-             tar -xzf $NAME.tar.gz
-             sudo ./$NAME/install.sh
-             sudo sd-uploader status
-             \`\`\`
-             Your settings and Dropbox login are kept. Photos still upload to your real Dropbox.
-          3. To go back to the code on main, then set \`DELETE\` to what you had before:
-             \`\`\`bash
-             cd ~/Pi-sd-uploader-dropbox && git switch main && git pull && sudo ./install.sh
-             \`\`\`
-          END
