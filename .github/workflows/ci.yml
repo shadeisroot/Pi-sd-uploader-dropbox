@@ -84,7 +84,7 @@ jobs:
              sudo sd-uploader status
              \`\`\`
              Your settings and Dropbox login are kept. Photos still upload to your real Dropbox.
-          3. To go back to the released code, then set \`DELETE\` to what you had before:
+          3. To go back to the code on main, then set \`DELETE\` to what you had before:
              \`\`\`bash
              cd ~/Pi-sd-uploader-dropbox && git switch main && git pull && sudo ./install.sh
              \`\`\`
