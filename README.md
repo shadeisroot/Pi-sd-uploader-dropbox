@@ -238,6 +238,7 @@ Nothing in Dropbox is ever touched by uninstalling.
 │   └── connect-dropbox.sh      guided Dropbox login
 ├── systemd/  udev/  system/    services, card trigger, logs and tmpfiles config
 ├── tests/e2e.sh                end-to-end test on FAT32 and exFAT images
+├── tests/pi/                   the same on Raspberry Pi OS, and an emulated Pi 3
 └── docs/
 ```
 
@@ -250,7 +251,14 @@ sudo apt install -y libimage-exiftool-perl rclone dosfstools exfatprogs
 sudo tests/e2e.sh
 ```
 
-CI runs it, plus ShellCheck, on every push. Issues and pull requests are welcome.
+CI runs it, plus ShellCheck, on every push. For pull requests, `main` and once a week, CI also tests on the current Raspberry Pi OS Lite (64-bit):
+
+- the end-to-end test with the Pi's own versions of rclone and ExifTool
+- the whole appliance on an emulated Raspberry Pi 3 Model B: install, plug in a USB card, read the LEDs back from the GPIO pins, pull the card out too early, restart with a card in, uninstall ([`tests/pi/vm.sh`](tests/pi/vm.sh))
+
+A real Dropbox login, a real card reader and the LED wiring still need a real Pi.
+
+Issues and pull requests are welcome.
 
 ## Limitations
 
