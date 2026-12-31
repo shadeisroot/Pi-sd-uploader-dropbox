@@ -24,11 +24,11 @@ fail() { printf '  \033[31m✗\033[0m %s\n' "$1"; FAILS=$((FAILS + 1)); }
 check() { local what=$1; shift; if "$@"; then pass "$what"; else fail "$what"; fi; }
 
 SSH=(ssh -i "$T/key" -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
-  -o LogLevel=ERROR -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=8 root@127.0.0.1)
+  -o LogLevel=ERROR -o ConnectTimeout=45 -o ServerAliveInterval=15 -o ServerAliveCountMax=8 root@127.0.0.1)
 pi() { "${SSH[@]}" "$@"; }
 
 diagnose() {
-  echo "--- serial console (end)"; tail -n 150 "$T/serial.log" || true
+  echo "--- serial console (end)"; grep -aE "Booting Linux|panic|Oops" "$T/serial.log"; tail -n 150 "$T/serial.log" || true
   echo "--- on the Pi"
   timeout 90 "${SSH[@]}" 'sd-uploader status; systemctl --failed --no-pager; ls /dev/sd*
     journalctl -b --no-pager -o short-monotonic -u "sd-uploader*" | tail -n 80
@@ -143,11 +143,32 @@ mkdir -p "$T/os/etc/cloud"
 touch "$T/os/etc/cloud/cloud-init.disabled"
 ln -sf /usr/lib/systemd/system/ssh.service "$T/os/etc/systemd/system/multi-user.target.wants/ssh.service"
 for u in userconfig regenerate_ssh_host_keys sshswitch; do ln -sf /dev/null "$T/os/etc/systemd/system/$u.service"; done
+# A network cable to QEMU. Raspberry Pi OS would treat this USB network card as
+# a computer that wants to share the Pi's connection.
+install -m 600 /dev/stdin "$T/os/etc/NetworkManager/system-connections/qemu.nmconnection" <<'END'
+[connection]
+id=qemu
+type=ethernet
+autoconnect-priority=999
+[ipv4]
+method=manual
+address1=10.0.2.15/24,10.0.2.2
+dns=10.0.2.3
+[ipv6]
+method=disabled
+END
+ln -sf /dev/null "$T/os/etc/systemd/system/rpi-usb-gadget-ics.service"
 # No background maintenance on this slow machine.
 for u in fstrim apt-daily apt-daily-upgrade man-db dpkg-db-backup logrotate; do ln -sf /dev/null "$T/os/etc/systemd/system/$u.timer"; done
 # QEMU restarts the Pi as soon as systemd touches the hardware watchdog.
 mkdir -p "$T/os/etc/systemd/system.conf.d"
 printf '[Manager]\nRuntimeWatchdogSec=off\nRebootWatchdogSec=off\n' > "$T/os/etc/systemd/system.conf.d/zz-qemu.conf"
+# DEBUG
+cat > "$T/os/etc/systemd/system/dbg.service" <<'END'
+[Service]
+ExecStart=/bin/bash -c 'while sleep 45; do echo "=== $(cut -d" " -f1 /proc/uptime) load $(cat /proc/loadavg)"; free -m | tail -2; ip -br a; nmcli -t d; nmcli -t c; systemctl list-jobs --no-pager | head -12; systemctl --failed --no-pager --plain | head; ps -eo pcpu,comm --sort=-pcpu | head -6; done > /dev/ttyAMA1 2>&1'
+END
+ln -s /etc/systemd/system/dbg.service "$T/os/etc/systemd/system/sysinit.target.wants/dbg.service"
 mkdir "$T/os/root/repo"
 cp -a "$ROOT/." "$T/os/root/repo/"
 # Download the packages here: the emulated Pi's network is slow. install.sh installs them.
@@ -167,6 +188,7 @@ ROOT_ID=$(blkid -s PARTUUID -o value "${LOOP}p2")
 umount -R "$T/os"
 sfdisk -q --delete "$LOOP" 1
 losetup -d "$LOOP"
+sync
 make_card a vfat
 make_card b exfat
 
