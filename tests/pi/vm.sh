@@ -131,7 +131,8 @@ mount "${LOOP}p1" "$T/os/boot/firmware"
 cp "$T/os/boot/firmware/kernel8.img" "$T/"
 # The Pi's own USB driver (dwc_otg) crashes in QEMU, so use the other one that
 # comes with Raspberry Pi OS (dwc2). Same as dtoverlay=dwc2,dr_mode=host.
-fdtoverlay -i "$T/os/boot/firmware/bcm2710-rpi-3-b.dtb" -o "$T/pi3.dtb" "$T/os/boot/firmware/overlays/dwc2.dtbo"
+cp "$T/os/boot/firmware/bcm2710-rpi-3-b.dtb" "$T/pi3.dtb"
+fdtput -t s "$T/pi3.dtb" /soc/usb@7e980000 compatible brcm,bcm2835-usb
 fdtput -t s "$T/pi3.dtb" /soc/usb@7e980000 dr_mode host
 # What Raspberry Pi Imager would set up: SSH, and no first-boot questions.
 install -d -m 700 "$T/os/root/.ssh"
