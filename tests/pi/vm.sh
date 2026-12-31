@@ -9,7 +9,8 @@
 #
 #   sudo tests/pi/vm.sh IMG       IMG from tests/pi/image.sh; it is changed
 #
-# Not covered: a real Dropbox login, the real card reader, the LED wiring.
+# Not covered: a real Dropbox login, the real card reader, the LED wiring, and
+# starting from an SD card.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 IMG=$(readlink -f "$1")
@@ -142,6 +143,8 @@ mkdir -p "$T/os/etc/cloud"
 touch "$T/os/etc/cloud/cloud-init.disabled"
 ln -sf /usr/lib/systemd/system/ssh.service "$T/os/etc/systemd/system/multi-user.target.wants/ssh.service"
 for u in userconfig regenerate_ssh_host_keys sshswitch; do ln -sf /dev/null "$T/os/etc/systemd/system/$u.service"; done
+# No background maintenance on this slow machine.
+for u in fstrim apt-daily apt-daily-upgrade man-db dpkg-db-backup logrotate; do ln -sf /dev/null "$T/os/etc/systemd/system/$u.timer"; done
 # QEMU restarts the Pi as soon as systemd touches the hardware watchdog.
 mkdir -p "$T/os/etc/systemd/system.conf.d"
 printf '[Manager]\nRuntimeWatchdogSec=off\nRebootWatchdogSec=off\n' > "$T/os/etc/systemd/system.conf.d/zz-qemu.conf"
@@ -157,7 +160,12 @@ chroot "$T/os" bash -c 'apt-get update -qq && apt-get install -y -qq --download-
   libimage-exiftool-perl rclone exfatprogs python3-gpiozero' >/dev/null
 rm "$T/os/etc/resolv.conf"
 mv "$T/os/etc/resolv.conf.pi" "$T/os/etc/resolv.conf" 2>/dev/null || true
+# The Pi starts from a USB disk: QEMU's SD card reads only 3 MB/s, too slow to
+# start in time. Without its FAT partition, so it can't be taken for a camera card.
+sed -i '\#/boot/firmware#d' "$T/os/etc/fstab"
+ROOT_ID=$(blkid -s PARTUUID -o value "${LOOP}p2")
 umount -R "$T/os"
+sfdisk -q --delete "$LOOP" 1
 losetup -d "$LOOP"
 make_card a vfat
 make_card b exfat
@@ -166,8 +174,8 @@ step "Starting the Pi"
 qemu-system-aarch64 -machine raspi3b -display none -serial "file:$T/serial.log" \
   -monitor "unix:$T/monitor,server,nowait" \
   -kernel "$T/kernel8.img" -dtb "$T/pi3.dtb" \
-  -append "earlycon=pl011,mmio32,0x3f201000 console=ttyAMA1,115200 root=/dev/mmcblk0p2 rootfstype=ext4 rootwait rw net.ifnames=0" \
-  -drive "if=sd,format=raw,cache=unsafe,file=$IMG" \
+  -append "console=ttyAMA1,115200 root=PARTUUID=$ROOT_ID rootfstype=ext4 rootwait rw net.ifnames=0 systemd.show_status=false" \
+  -drive "if=none,id=system,format=raw,cache=unsafe,file=$IMG" -device usb-storage,drive=system \
   -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22 -device usb-net,netdev=net0 &
 QEMU=$!
 wait_boot none
