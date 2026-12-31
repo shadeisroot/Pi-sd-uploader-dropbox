@@ -50,6 +50,21 @@ offload() {
   env "${envs[@]}" "$OFFLOAD" "$@" "$LOOP" > "$T/out.txt" 2>&1 || rc=$?
 }
 
+# fake_exiftool BODY: put a broken exiftool first in PATH for `offload "$BROKEN" --`.
+# BODY can call the real one as "$REAL".
+BROKEN="PATH=$T/fake:$PATH"
+fake_exiftool() {
+  mkdir -p "$T/fake"
+  printf '#!/usr/bin/env bash\nREAL=%q\n%s\n' "$(command -v exiftool)" "$1" > "$T/fake/exiftool"
+  chmod +x "$T/fake/exiftool"
+}
+# add_to_card NAME: put a small JPEG on the card under this name, with its own content.
+add_to_card() {
+  mount -o iocharset=utf8 "$LOOP" "$T/setup"
+  { base64 -d <<< "$JPEG"; echo "$1"; } > "$T/setup/DCIM/100CANON/$1"
+  umount "$T/setup"
+}
+
 make_card() {   # make_card vfat|exfat: a fresh card image with test files
   rm -rf "$REMOTE" "$SD_UPLOADER_LOGS" "$SD_UPLOADER_RUN" "$T/card.img"
   truncate -s 64M "$T/card.img"
@@ -95,6 +110,27 @@ for fs in vfat exfat; do
   check "--dry-run: uploads nothing" [ "$(find "$REMOTE" -type f | wc -l)" = 1 ]
   check "--dry-run: leaves the light alone" state_is error
 
+  # ExifTool failures must never look like an empty or complete card.
+  fake_exiftool 'exit 255'
+  offload "$BROKEN" DELETE=on --
+  check "exiftool crashes: fails" [ "$rc" = 1 ]
+  check "exiftool crashes: light red" state_is error
+  # shellcheck disable=SC2016  # expanded by the fake script, not here
+  fake_exiftool '"$REAL" "$@"; kill -9 $$'
+  offload "$BROKEN" DELETE=on --
+  check "exiftool killed late: fails" [ "$rc" = 1 ]
+  check "exiftool killed late: light red" state_is error
+  for code in 0 1; do
+    # shellcheck disable=SC2016
+    fake_exiftool '"$REAL" "$@" | grep -v IMG_0003; exit '"$code"
+    offload "$BROKEN" DELETE=on --
+    check "exiftool misses a photo (exit $code): fails" [ "$rc" = 1 ]
+    check "exiftool misses a photo (exit $code): names it" log_has "IMG_0003.JPG"
+    check "exiftool misses a photo (exit $code): light red" state_is error
+  done
+  check "exiftool failures: upload nothing" [ "$(find "$REMOTE" -type f | wc -l)" = 1 ]
+  check "exiftool failures: card unchanged" [ "$(card_files)" = "$before" ]
+
   offload DELETE=dry-run --
   check "upload: PASS" log_has "PASS: all 7 files"
   check "upload: sorted by shooting date" remote_has 2024/05/IMG_0001.JPG
@@ -126,6 +162,34 @@ for fs in vfat exfat; do
   offload DELETE=on --
   check "empty card: nothing to do" log_has "no photo or video files"
   check "empty card: passes" [ "$rc" = 0 ]
+  check "empty card: light green" state_is "done"
+  fake_exiftool 'exit 1'
+  offload "$BROKEN" --
+  check "empty card, exiftool fails: light red" state_is error
+
+  add_to_card HIF_0005.HIF
+  add_to_card GOPR0006.THM   # a camera's thumbnail: a JPEG inside, but not a photo to keep
+  offload DELETE=on --
+  check ".HIF: uploaded" [ -n "$(find "$REMOTE" -name HIF_0005.HIF)" ]
+  check ".HIF: light green" state_is "done"
+  check ".THM: not uploaded" [ -z "$(find "$REMOTE" -name '*.THM')" ]
+
+  # A photo of a type that isn't uploaded: never green, never deleted.
+  add_to_card IMG_0007.WEBP
+  offload DELETE=on --
+  check "only an unsupported photo: fails" [ "$rc" = 1 ]
+  check "only an unsupported photo: names it" log_has "IMG_0007.WEBP"
+  check "only an unsupported photo: light red" state_is error
+  add_to_card IMG_0008.JPG
+  before=$(card_files)
+  offload -- --dry-run
+  check "unsupported photo, --dry-run: fails" [ "$rc" = 1 ]
+  check "unsupported photo, --dry-run: card unmounted" [ -z "$(findmnt -rn "$T/mnt")" ]
+  offload DELETE=on --
+  check "unsupported photo: the rest is uploaded" [ -n "$(find "$REMOTE" -name IMG_0008.JPG)" ]
+  check "unsupported photo: fails" [ "$rc" = 1 ]
+  check "unsupported photo: light red" state_is error
+  check "unsupported photo: card unchanged" [ "$(card_files)" = "$before" ]
 done
 
 echo

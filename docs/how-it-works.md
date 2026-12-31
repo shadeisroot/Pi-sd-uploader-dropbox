@@ -15,7 +15,7 @@ Card readers usually show each empty slot as a 0-byte drive, so the trigger is t
 ## One run, step by step
 
 1. **Find and mount the card, read-only** (`ro,nosuid,nodev,noexec`, UTF-8 file names), at `/mnt/sd-uploader`.
-2. **List photos and videos** in one ExifTool pass: path, size, and three dates (`DateTimeOriginal`, `CreateDate`, file modified date). Hidden files (like macOS `._` files) are skipped. Anything that isn't a photo or video type is named in the log and left alone.
+2. **List photos and videos** in one ExifTool pass: path, size, and three dates (`DateTimeOriginal`, `CreateDate`, file modified date). Hidden files (like macOS `._` files) are skipped. Every photo or video on the card must come back from ExifTool, or the run stops with red. Anything that isn't a photo or video type is named in the log and left alone. If such a file turns out to be a photo or video by its content (say, a `.WEBP`), the rest is still uploaded and verified, but the run ends red and nothing is deleted. Camera previews (`.THM`, `.LRV`) don't count.
 3. **Reach Dropbox** and read the free space. Retries for about 2 minutes (a router restarting), then gives up with red.
 4. **Hash every file on the Pi** with Dropbox's own [content hash](https://www.dropbox.com/developers/reference/content-hash), via `rclone hashsum dropbox`.
 5. **Plan** a Dropbox path for each file:
@@ -42,6 +42,8 @@ Card readers usually show each empty slot as a 0-byte drive, so the trigger is t
 | No internet / Dropbox unreachable | Red after ~2 minutes. Nothing uploaded or deleted. |
 | Internet drops mid-upload | Short rclone timeouts: red within minutes instead of hanging. Partial uploads never show up in Dropbox. |
 | Dropbox full | Red before anything is uploaded. |
+| ExifTool crashes or skips a photo | Red before anything is uploaded. |
+| A photo or video of a type that isn't uploaded | Everything else is uploaded and verified, then red. Nothing deleted. |
 | Card pulled out while working | Red within a fraction of a second. Reinsert: already-uploaded files are skipped. |
 | Card pulled out while deleting (takes seconds) | Red. Everything was verified first, so nothing is lost; the rest stay on the card. |
 | Power cut | The card is still in at the next boot, so the run starts again by itself. The journal survives reboots. |
