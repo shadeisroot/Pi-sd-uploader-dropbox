@@ -8,7 +8,7 @@
 # Normally started by udev + systemd when a card is inserted (sd-uploader@.service),
 # or by hand with `sudo sd-uploader run`. --dry-run only plans: nothing is
 # uploaded or deleted. Without DEVICE it uses the card in the USB reader.
-# Exit code 0 = PASS (every file is in Dropbox with the right hash), 1 = FAIL.
+# Exit code 0 = PASS (every photo and video is in Dropbox with the right hash), 1 = FAIL.
 set -Eeuo pipefail
 
 # --- Settings ------------------------------------------------------------------
@@ -36,8 +36,11 @@ setting TRANSFERS 4
 # Fail within minutes, not hang, when the internet drops.
 export RCLONE_CONTIMEOUT=20s RCLONE_TIMEOUT=2m RCLONE_RETRIES=3 RCLONE_LOW_LEVEL_RETRIES=5
 # Photo and video types to upload. Anything else on the card is listed in the log, not uploaded.
-EXTS="jpg jpeg heic heif png tif tiff dng cr2 cr3 crw nef nrw arw srf sr2 orf rw2 raf pef srw x3f
+# If one of those turns out to be a photo or video, the run ends red and deletes nothing...
+EXTS="jpg jpeg heic heif hif png tif tiff dng cr2 cr3 crw nef nrw arw srf sr2 orf rw2 raf pef srw x3f
       mov mp4 m4v avi mts m2ts mpg 3gp mxf insv insp wav"
+# ...except these: thumbnails and low-resolution previews that cameras make themselves.
+PREVIEW_EXTS="thm lrv"
 
 DRY_RUN=0
 DEV=""
@@ -79,7 +82,9 @@ size() { numfmt --to=iec-i --suffix=B --round=nearest "$1"; }   # 1234567 -> 1.2
 # Status light: write the state for sd-uploader-status (via a temp file, so it
 # never reads half a word). A dry run leaves the light alone.
 led() {
-  [ "$DRY_RUN" = 1 ] && return
+  # "return 0", not "return": inside the EXIT trap a bare return passes on the
+  # script's own exit code, and set -e would then skip the rest of cleanup.
+  [ "$DRY_RUN" = 1 ] && return 0
   echo "$1" > "$RUN_DIR/state.tmp" && mv "$RUN_DIR/state.tmp" "$RUN_DIR/state"
 }
 
@@ -140,13 +145,62 @@ fi
 findmnt -rno OPTIONS "$MNT" | grep -qE '(^|,)ro(,|$)' || die "$MNT is not read-only"
 
 # --- 2. List the photo and video files, with their dates ---------------------
+# find decides what is on the card; ExifTool has to account for every one of those files.
+find "$MNT" -type f ! -path '*/.*' | sort > "$WORK/all.txt"
+
+# read_tags OUT ARGS...: run exiftool, one line per file, sorted into OUT.
+# Exit code 1 is normal (a file without readable tags is still listed), so the
+# caller must also check that no file is missing. Anything higher is a crash.
+read_tags() {
+  local out=$1 rc=0
+  shift
+  exiftool -q -q -T "$@" > "$out.raw" || rc=$?
+  [ "$rc" -le 1 ] || die "ExifTool failed (exit $rc), so the card's files can't be listed. Nothing was uploaded or deleted."
+  sort "$out.raw" > "$out"
+}
+# need_all LIST OUT: stop if a file in LIST is missing from read_tags' OUT.
+need_all() {
+  cut -f1 "$2" | sort | comm -23 "$1" - > "$WORK/missing.txt"
+  [ -s "$WORK/missing.txt" ] || return 0
+  while read -r f; do log "  ExifTool could not read: ${f#"$MNT"/}"; done < "$WORK/missing.txt"
+  die "ExifTool skipped $(wc -l < "$WORK/missing.txt") file(s) on the card. Nothing was uploaded or deleted."
+}
+
 ext_args=()
 for e in $EXTS; do ext_args+=(-ext "$e"); done
 # One exiftool pass: path, size in bytes, and the three possible dates.
-exiftool -q -q -r -T -i HIDDEN "${ext_args[@]}" -d '%Y-%m-%d' \
-  -FilePath -FileSize# -DateTimeOriginal -CreateDate -FileModifyDate "$MNT" \
-  | sort > "$WORK/files.tsv" || true
+read_tags "$WORK/files.tsv" -r -i HIDDEN "${ext_args[@]}" -d '%Y-%m-%d' \
+  -FilePath -FileSize# -DateTimeOriginal -CreateDate -FileModifyDate "$MNT"
+awk -v exts="$EXTS" 'BEGIN { split(exts, a); for (i in a) want[a[i]] = 1 }
+  { n = split($0, p, "."); if (n > 1 && tolower(p[n]) in want) print }' "$WORK/all.txt" > "$WORK/expected.txt"
+need_all "$WORK/expected.txt" "$WORK/files.tsv"
+
+cut -f1 "$WORK/files.tsv" | sort | comm -23 "$WORK/all.txt" - > "$WORK/other.txt"
+log "found $(wc -l < "$WORK/files.tsv") photo/video files, $(wc -l < "$WORK/other.txt") other files (not uploaded)"
+
+# Is any of the other files a photo or video after all? Look at the content, not the name.
+: > "$WORK/unsupported.txt"
+if [ -s "$WORK/other.txt" ]; then
+  read_tags "$WORK/other.tsv" -FilePath -MIMEType -@ "$WORK/other.txt"
+  need_all "$WORK/other.txt" "$WORK/other.tsv"
+  while IFS=$'\t' read -r f mime; do
+    ext=${f##*.}
+    if [[ $mime =~ ^(image|video)/ && " $PREVIEW_EXTS " != *" ${ext,,} "* ]]; then
+      log "  NOT UPLOADED, but it is a photo or video ($mime): ${f#"$MNT"/}"
+      echo "$f" >> "$WORK/unsupported.txt"
+    else
+      log "  not uploaded (not a photo/video type): ${f#"$MNT"/}"
+    fi
+  done < "$WORK/other.tsv"
+fi
+# Called wherever a run would otherwise end well: never green with a photo left behind.
+stop_if_unsupported() {
+  [ -s "$WORK/unsupported.txt" ] || return 0
+  die "$(wc -l < "$WORK/unsupported.txt") photo/video file(s) of a type that isn't uploaded (NOT UPLOADED above). Nothing was deleted; copy them by hand before formatting the card."
+}
+
 if [ ! -s "$WORK/files.tsv" ]; then
+  stop_if_unsupported
   # e.g. a card that was already offloaded: nothing to do, so safe to remove.
   log "no photo or video files on the card: nothing to do"
   DONE_OK=1
@@ -157,11 +211,6 @@ fi
 # Size and time stamp of every file, checked again just before deleting.
 snapshot() { cut -f1 "$WORK/files.tsv" | xargs -d '\n' stat -c $'%s %Y\t%n' -- 2>&1 || true; }
 snapshot > "$WORK/stat.before"
-
-find "$MNT" -type f ! -path '*/.*' | sort > "$WORK/all.txt"
-cut -f1 "$WORK/files.tsv" | sort | comm -23 "$WORK/all.txt" - > "$WORK/other.txt"
-log "found $(wc -l < "$WORK/files.tsv") photo/video files, $(wc -l < "$WORK/other.txt") other files (not uploaded)"
-while read -r f; do log "  not uploaded (not a photo/video type): ${f#"$MNT"/}"; done < "$WORK/other.txt"
 
 # --- 3. Reach Dropbox -----------------------------------------------------------
 # Retry for about 2 minutes, e.g. while the router restarts.
@@ -250,6 +299,7 @@ awk -F'\t' '{ printf "  %-7s %-28s -> %s\n", $1, $2, $3 }' "$MANIFEST"
 
 if [ "$DRY_RUN" = 1 ]; then
   log "dry run: nothing uploaded or deleted. Manifest: $MANIFEST"
+  stop_if_unsupported
   exit 0
 fi
 
@@ -287,8 +337,9 @@ if [ "$fails" -ne 0 ]; then
   log "FAIL: $fails of $total files did not verify. The card is untouched."
   exit 1
 fi
-log "PASS: all $total files are in Dropbox with matching hashes"
+[ -s "$WORK/unsupported.txt" ] || log "PASS: all $total files are in Dropbox with matching hashes"
 log "manifest: $MANIFEST"
+stop_if_unsupported
 
 # --- 8. Delete the verified files from the card -------------------------------
 # Only the files in this run's manifest, each one just verified in Dropbox.

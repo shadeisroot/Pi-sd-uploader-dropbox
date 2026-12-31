@@ -30,6 +30,8 @@ The log's last `ERROR:` line says why. Nothing is deleted on an error.
 | `files changed on the card since they were hashed` | Something wrote to the card during the run. Nothing was deleted; reinsert to start fresh. |
 | `the card in the reader is not the one that was uploaded` | Cards were swapped during the run. Nothing was deleted. |
 | `FAIL: N of M files did not verify` | Dropbox doesn't hold an exact copy. The `FAIL:` lines list them. Nothing was deleted; reinsert to retry. |
+| `ExifTool failed` / `ExifTool skipped N file(s)` | The card's files couldn't all be read. The lines above name them. Reinsert the card; if it keeps happening, copy those files by hand and check the card. |
+| `N photo/video file(s) of a type that isn't uploaded` | The `NOT UPLOADED` lines name them. All other photos are in Dropbox. Copy these by hand, or add their extension to `EXTS` in `src/offload.sh` and run `sudo ./install.sh` again. |
 | `no usable date for …` | A photo or video with no valid date at all. Check that file's dates with `exiftool`. |
 
 ## Dropbox

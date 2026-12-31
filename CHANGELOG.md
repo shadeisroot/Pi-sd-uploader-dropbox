@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- Fix: an ExifTool crash, or a photo ExifTool skipped, could end in a green light. The run now stops with red before anything is uploaded or deleted, and the log names the files
+- Fix: `.HIF` photos (camera HEIF) are now uploaded
+- A photo or video of a type that isn't uploaded now ends in red instead of green. Everything else on the card is still uploaded and verified, but nothing is deleted. Camera previews (`.THM`, `.LRV`) don't count
+- Fix: a `--dry-run` that failed left the card mounted
 - Fix: after a power cut, `sd-uploader status` and `logs` could show an older run as the last one (the clock is behind until it syncs). They now pick the most recently written log, and a run never reuses an existing log name
 - Docs: "Keeping it up to date": automatic security updates for the system, deliberate updates for SD Uploader
 

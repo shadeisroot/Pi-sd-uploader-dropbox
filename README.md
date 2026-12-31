@@ -33,7 +33,7 @@ Good for a family member who takes lots of photos and never backs them up, a hol
 - **Never overwrites.** Files already in Dropbox are skipped; a different file with the same name is uploaded as `IMG_0001_2.JPG`.
 - **Fails safe.** Dropbox full, no internet, card pulled out, power cut: the light turns red and nothing is deleted. Put the card back in and it picks up where it left off.
 - **Restricted Dropbox access.** Recommended setup uses a Dropbox *App folder*: the Pi can only see its own folder, never the rest of your Dropbox.
-- **FAT32 and exFAT**, photos and video: JPEG, HEIC, PNG, TIFF, DNG, CR2/CR3, NEF, ARW, ORF, RW2, RAF, MOV, MP4, MTS and more.
+- **FAT32 and exFAT**, photos and video: JPEG, HEIC/HIF, PNG, TIFF, DNG, CR2/CR3, NEF, ARW, ORF, RW2, RAF, MOV, MP4, MTS and more.
 - **Tested.** An end-to-end test runs a fake camera card through upload, verify and delete on every commit.
 
 **Speed:** on a Raspberry Pi 3 B with Ethernet, a 4.9 GB card (199 RAW photos) took 11½ minutes from insert to green. A long, throttled 6-hour upload was also tested, to make sure big cards survive Dropbox login renewals.
